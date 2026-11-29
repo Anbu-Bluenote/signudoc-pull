@@ -1,0 +1,70 @@
+# Builds the release archive and attaches it with SLSA build provenance
+# (*.intoto.jsonl), so anyone can verify where and how it was built.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and attest, e.g. v0.1.0
+        required: true
+
+permissions: read-all
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload the archive to the release
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Check tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag="${INPUT_TAG:-$RELEASE_TAG}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid tag: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+      - name: Build archive
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          name="signudoc-pull-$TAG"
+          git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" HEAD
+          sha256sum "$name.tar.gz"
+      - name: Hash
+        id: hash
+        run: echo "hashes=$(sha256sum signudoc-pull-*.tar.gz | base64 -w0)" >> "$GITHUB_OUTPUT"
+      - name: Upload archive to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh release upload "$TAG" "signudoc-pull-$TAG.tar.gz" --clobber --repo "$GITHUB_REPOSITORY"
+
+  provenance:
+    needs: build
+    permissions:
+      actions: read # read the workflow run
+      id-token: write # sign the provenance
+      contents: write # upload the provenance to the release
+    # The SLSA generator must be referenced by tag, not by commit.
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.build.outputs.hashes }}
+      upload-assets: true
+      upload-tag-name: ${{ needs.build.outputs.tag }}
+      provenance-name: signudoc-pull-${{ needs.build.outputs.tag }}.intoto.jsonl
