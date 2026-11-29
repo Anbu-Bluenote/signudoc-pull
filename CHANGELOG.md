@@ -1,0 +1,17 @@
+# Changelog
+
+## v0.1.0 – 2026-11-29
+
+First release.
+
+- `setup-pull.sh`: creates two read-only pull keys, registers them on the server, installs the pull scripts and background jobs. New: `--dry-run`.
+- `setup-app.sh`: small app, so only it gets Proton Drive access.
+- `uninstall.sh`: removes jobs, app and scripts; with `--remove-server-keys` also the keys on the server. Never touches contracts or backups.
+- Optional `ALLOW_FROM`: pull keys only work from your IP addresses.
+- Re-running setup replaces old key lines on the server, so changed restrictions take effect.
+- Configurable server paths, folder names and label prefix.
+- `server/backup-example.sh`: tested example for encrypted nightly backups with age.
+- `docs/SERVER.md`: what the server must provide.
+- Automated tests (fake server, fake macOS tools) in GitHub Actions on Linux and macOS.
+- Quality checks: ShellCheck, shfmt formatting (`.editorconfig`), actionlint for workflows.
+- Security: OpenSSF Scorecard, actions pinned to commit SHAs, Dependabot for actions, least-privilege workflow permissions, `SECURITY.md`.

@@ -1,131 +1,194 @@
 #!/bin/bash
 # Author: Shadow (@anbu-bluenote), built with help from Claude (Anthropic).
 # License: MIT, see LICENSE. No warranty.
-# SignuDoc: set up pulling signed contracts AND encrypted server backups
-# to the Mac and Proton Drive.
+#
+# Sets up pulling signed contracts and encrypted backups from a self-hosted
+# SignuDoc server to this Mac and Proton Drive.
 # Run once in the Mac Terminal. Safe to run again.
+# Usage: bash setup-pull.sh [--dry-run]
 set -euo pipefail
 
-CONFIG="$(cd "$(dirname "$0")" && pwd)/config.sh"
-[ -f "$CONFIG" ] || { echo "ABORT: config.sh is missing (template: config.example.sh)" >&2; exit 1; }
+stop() {
+  echo "ABORT: $*" >&2
+  exit 1
+}
+
+DRY_RUN=0
+case "${1:-}" in
+  --dry-run) DRY_RUN=1 ;;
+  "") ;;
+  *)
+    echo "Usage: bash setup-pull.sh [--dry-run]" >&2
+    exit 2
+    ;;
+esac
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+CONFIG="${SIGNUDOC_PULL_CONFIG:-$SCRIPT_DIR/config.sh}"
+[ -f "$CONFIG" ] || stop "config.sh is missing (template: config.example.sh)"
 # shellcheck source=/dev/null
 . "$CONFIG"
-: "${SERVER:?}" "${ADMIN_KEY:?}" "${PROTON:?}"
+: "${SERVER:?SERVER is not set in config.sh}"
+: "${ADMIN_KEY:?ADMIN_KEY is not set in config.sh}"
+: "${PROTON:?PROTON is not set in config.sh}"
+REMOTE_EXPORT="${REMOTE_EXPORT:-/opt/signudoc/export}"
+REMOTE_BACKUPS="${REMOTE_BACKUPS:-/opt/signudoc/backups}"
+ALLOW_FROM="${ALLOW_FROM:-}"
+LOCAL_CONTRACTS="${LOCAL_CONTRACTS:-$HOME/SignuDoc-Contracts}"
+LOCAL_BACKUPS="${LOCAL_BACKUPS:-$HOME/SignuDoc-Backups}"
+PROTON_CONTRACTS="${PROTON_CONTRACTS:-SignuDoc-Contracts}"
+PROTON_BACKUPS="${PROTON_BACKUPS:-SignuDoc-Backups}"
+LABEL_PREFIX="${LABEL_PREFIX:-com.example}"
 
-PULL_KEY="$HOME/.ssh/signudoc_pull"
+# These values end up in server-side key restrictions: allow only safe characters.
+case "$SERVER" in *[!A-Za-z0-9_.@:-]*) stop "SERVER contains invalid characters." ;; esac
+case "$REMOTE_EXPORT$REMOTE_BACKUPS" in
+  *[!A-Za-z0-9_./-]*) stop "REMOTE_EXPORT and REMOTE_BACKUPS may only use letters, digits and _ . / -" ;;
+esac
+case "$ALLOW_FROM" in *[!A-Za-z0-9_.:/,*?-]*) stop "ALLOW_FROM contains invalid characters." ;; esac
+case "$LABEL_PREFIX" in *[!A-Za-z0-9.-]*) stop "LABEL_PREFIX contains invalid characters." ;; esac
+case "$PROTON_CONTRACTS$PROTON_BACKUPS" in */* | "") stop "PROTON_CONTRACTS and PROTON_BACKUPS must be plain folder names." ;; esac
+
 APPDIR="$HOME/.local/share/signudoc"
-PULL="$APPDIR/pull-contracts.sh"
-LABEL="com.example.signudoc-pull"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+PULL_KEY="$HOME/.ssh/signudoc_pull"
+BACKUP_KEY="$HOME/.ssh/signudoc_backup"
+LABEL="$LABEL_PREFIX.signudoc-pull"
+BLABEL="$LABEL_PREFIX.signudoc-backup"
+AGENTS="$HOME/Library/LaunchAgents"
 LOG="$HOME/Library/Logs/signudoc-pull.log"
-BKEY="$HOME/.ssh/signudoc_backup"
-BPULL="$APPDIR/pull-backups.sh"
-BLABEL="com.example.signudoc-backup"
-BPLIST="$HOME/Library/LaunchAgents/$BLABEL.plist"
 BLOG="$HOME/Library/Logs/signudoc-backup.log"
 
-stop() { echo "ABORT: $*" >&2; exit 1; }
+FROM_OPT=""
+[ -z "$ALLOW_FROM" ] || FROM_OPT="from=\"$ALLOW_FROM\","
+CMD_EXPORT="tar -C $REMOTE_EXPORT -czf - ."
+CMD_BACKUPS="tar -C $REMOTE_BACKUPS --exclude=*.part -cf - ."
+
+# One authorized_keys line: restricted to a single read-only command.
+key_line() {
+  local pub="<new public key>"
+  [ ! -f "$2.pub" ] || pub="$(cat "$2.pub")"
+  printf 'restrict,%scommand="%s" %s\n' "$FROM_OPT" "$1" "$pub"
+}
+
+# Runs on the server via the admin key. Adds the key lines and replaces
+# older lines for the same keys, so changed restrictions take effect.
+remote_register_script() {
+  cat <<'REMOTE'
+set -eu
+export_dir=$1; backups_dir=$2; shift 2
+for d in "$export_dir" "$backups_dir"; do
+  [ -d "$d" ] || { echo "Missing on server: $d" >&2; exit 1; }
+done
+f="$HOME/.ssh/authorized_keys"
+mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$f"; chmod 600 "$f"
+cp -p "$f" "$f.bak-$(date +%Y%m%d-%H%M%S)"
+for line in "$@"; do
+  blob=$(printf '%s\n' "$line" | awk '{print $(NF-1)}')
+  [ -n "$blob" ] || { echo "Invalid key line" >&2; exit 1; }
+  grep -vF -- "$blob" "$f" > "$f.new" || true
+  printf '%s\n' "$line" >> "$f.new"
+  cat "$f.new" > "$f"; rm -f "$f.new"
+done
+echo "Server: keys registered."
+REMOTE
+}
+
+write_settings() {
+  {
+    echo "# Written by setup-pull.sh. Re-run setup-pull.sh to change."
+    printf 'SERVER=%q\n' "$SERVER"
+    printf 'PROTON=%q\n' "$PROTON"
+    printf 'PULL_KEY=%q\n' "$PULL_KEY"
+    printf 'BACKUP_KEY=%q\n' "$BACKUP_KEY"
+    printf 'LOCAL_CONTRACTS=%q\n' "$LOCAL_CONTRACTS"
+    printf 'LOCAL_BACKUPS=%q\n' "$LOCAL_BACKUPS"
+    printf 'PROTON_CONTRACTS=%q\n' "$PROTON_CONTRACTS"
+    printf 'PROTON_BACKUPS=%q\n' "$PROTON_BACKUPS"
+    printf 'LABEL_PREFIX=%q\n' "$LABEL_PREFIX"
+  } >"$APPDIR/settings.sh"
+  chmod 600 "$APPDIR/settings.sh"
+}
+
+# write_plist LABEL SCRIPT INTERVAL LOGFILE
+write_plist() {
+  cat >"$AGENTS/$1.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$1</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$2</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>$3</integer>
+  <key>StandardOutPath</key><string>$4</string>
+  <key>StandardErrorPath</key><string>$4</string>
+</dict></plist>
+EOF
+}
 
 [ "$(uname)" = "Darwin" ] || stop "Please run this on the Mac, not on the server."
 [ -f "$ADMIN_KEY" ] || stop "SSH key $ADMIN_KEY not found."
 [ -d "$PROTON" ] || stop "Proton Drive folder not found: $PROTON"
+if [ ! -f "$SCRIPT_DIR/lib/pull-contracts.sh" ] || [ ! -f "$SCRIPT_DIR/lib/pull-backups.sh" ]; then
+  stop "lib/ folder is missing. Run this script from the repository folder."
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+  echo "DRY RUN - nothing will be changed."
+  echo "Config:          $CONFIG"
+  echo "Server:          $SERVER"
+  echo "Server folders:  $REMOTE_EXPORT (contracts), $REMOTE_BACKUPS (backups)"
+  echo "Pull keys:       $PULL_KEY, $BACKUP_KEY (created if missing, no passphrase)"
+  echo "Server lines to add to ~/.ssh/authorized_keys:"
+  key_line "$CMD_EXPORT" "$PULL_KEY"
+  key_line "$CMD_BACKUPS" "$BACKUP_KEY"
+  echo "Scripts:         $APPDIR"
+  echo "Contracts to:    $LOCAL_CONTRACTS and $PROTON/$PROTON_CONTRACTS"
+  echo "Backups to:      $LOCAL_BACKUPS and $PROTON/$PROTON_BACKUPS"
+  echo "Background jobs: $LABEL (every 5 min), $BLABEL (hourly, pulls at most every 6 h)"
+  echo "DRY RUN finished. Nothing was changed."
+  exit 0
+fi
 
 echo "1/4 Create two pull keys (no passphrase, read-only)"
+mkdir -p "$HOME/.ssh"
+chmod 700 "$HOME/.ssh"
 [ -f "$PULL_KEY" ] || ssh-keygen -q -t ed25519 -N "" -C signudoc-pull -f "$PULL_KEY"
-[ -f "$BKEY" ] || ssh-keygen -q -t ed25519 -N "" -C signudoc-backup -f "$BKEY"
+[ -f "$BACKUP_KEY" ] || ssh-keygen -q -t ed25519 -N "" -C signudoc-backup -f "$BACKUP_KEY"
 
-echo "2/4 Register them on the server - enter the admin key passphrase now"
-LINE1="restrict,command=\"tar -C /opt/signudoc/export -czf - .\" $(cat "$PULL_KEY.pub")"
-LINE2="restrict,command=\"tar -C /opt/signudoc/backups --exclude=*.part -cf - .\" $(cat "$BKEY.pub")"
-printf '%s\n' "$LINE1" "$LINE2" | ssh -i "$ADMIN_KEY" "$SERVER" '
-  set -e
-  f=$HOME/.ssh/authorized_keys
-  test -d /opt/signudoc/export
-  test -d /opt/signudoc/backups
-  cp -p "$f" "$f.bak-$(date +%F-%H%M%S)"
-  while read -r line; do
-    grep -qxF -- "$line" "$f" || printf "\n%s\n" "$line" >> "$f"
-  done
-' || stop "Could not register the keys on the server."
+echo "2/4 Register them on the server - enter the admin key passphrase if asked"
+LINE1="$(key_line "$CMD_EXPORT" "$PULL_KEY")"
+LINE2="$(key_line "$CMD_BACKUPS" "$BACKUP_KEY")"
+ARGS="$(printf '%q ' "$REMOTE_EXPORT" "$REMOTE_BACKUPS" "$LINE1" "$LINE2")"
+remote_register_script | ssh -i "$ADMIN_KEY" "$SERVER" "bash -s -- $ARGS" ||
+  stop "Could not register the keys on the server."
 
-echo "3/4 Create pull scripts and background jobs"
-mkdir -p "$APPDIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-cat > "$PULL" <<EOF
-#!/bin/bash
-set -euo pipefail
-umask 077
-LOCAL="\$HOME/SignuDoc-Contracts"
-PROTON="$PROTON"
-TMP=\$(mktemp -d)
-trap 'rm -rf "\$TMP"' EXIT
-ssh -i "$PULL_KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=20 $SERVER > "\$TMP/export.tgz"
-mkdir "\$TMP/data"
-tar -xzf "\$TMP/export.tgz" -C "\$TMP/data"
-[ -d "\$PROTON" ] || { echo "\$(date '+%F %T') ERROR: Proton folder missing"; exit 1; }
-for ZIEL in "\$LOCAL" "\$PROTON/SignuDoc-Contracts"; do
-  mkdir -p "\$ZIEL"
-  # copies only new/changed files, never deletes anything
-  rsync -rtc "\$TMP/data/" "\$ZIEL/"
-done
-echo "\$(date '+%F %T') Contracts pull ok"
-EOF
-chmod 700 "$PULL"
-
-cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$PULL</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>300</integer>
-  <key>StandardOutPath</key><string>$LOG</string>
-  <key>StandardErrorPath</key><string>$LOG</string>
-</dict></plist>
-EOF
-
-cat > "$BPULL" <<EOF
-#!/bin/bash
-set -euo pipefail
-umask 077
-LOCAL="\$HOME/SignuDoc-Backups"
-PROTON="$PROTON"
-MARK="$APPDIR/backup-zuletzt-ok"
-# runs hourly but pulls at most every 6 hours ("now" forces it)
-if [ "\${1:-}" != "now" ] && [ -n "\$(find "\$MARK" -mmin -360 2>/dev/null)" ]; then exit 0; fi
-warn() { echo "\$(date '+%F %T') WARNUNG: \$1"; osascript -e "display notification \"\$1\" with title \"SignuDoc Backup\"" >/dev/null 2>&1 || true; }
-trap 'rc=\$?; rm -rf "\${TMP:-}"; [ \$rc -eq 0 ] || warn "Pull failed"' EXIT
-TMP=\$(mktemp -d)
-ssh -i "$BKEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o ConnectTimeout=20 $SERVER > "\$TMP/backups.tar"
-mkdir "\$TMP/data"
-tar -xf "\$TMP/backups.tar" -C "\$TMP/data"
-[ -d "\$PROTON" ] || { echo "Proton folder missing"; exit 1; }
-for ZIEL in "\$LOCAL" "\$PROTON/SignuDoc-Backups"; do
-  mkdir -p "\$ZIEL"
-  # only new encrypted files; nothing is overwritten or deleted
-  rsync -rt --ignore-existing --include='*.age' --exclude='*' "\$TMP/data/" "\$ZIEL/"
-done
-touch "\$MARK"
-if [ -z "\$(find "\$TMP/data" -name 'db-*.age' -mtime -2)" ]; then warn "No server backup from the last 2 days"; fi
-echo "\$(date '+%F %T') Backup pull ok"
-EOF
-chmod 700 "$BPULL"
-
-sed -e "s#$LABEL#$BLABEL#" -e "s#$PULL#$BPULL#" -e "s#$LOG#$BLOG#" -e "s#<integer>300</integer>#<integer>3600</integer>#" "$PLIST" > "$BPLIST"
+echo "3/4 Install pull scripts and background jobs"
+mkdir -p "$APPDIR" "$AGENTS" "$HOME/Library/Logs"
+chmod 700 "$APPDIR"
+install -m 700 "$SCRIPT_DIR/lib/pull-contracts.sh" "$APPDIR/pull-contracts.sh"
+install -m 700 "$SCRIPT_DIR/lib/pull-backups.sh" "$APPDIR/pull-backups.sh"
+write_settings
+write_plist "$LABEL" "$APPDIR/pull-contracts.sh" 300 "$LOG"
+write_plist "$BLABEL" "$APPDIR/pull-backups.sh" 3600 "$BLOG"
 
 echo "4/4 Test run, then start the automation"
-/bin/bash "$PULL" || stop "Contracts test run failed - see output above."
-/bin/bash "$BPULL" now || stop "Backups test run failed - see output above."
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-: > "$LOG"
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-launchctl bootout "gui/$(id -u)/$BLABEL" 2>/dev/null || true
-rm -f "$APPDIR/backup-zuletzt-ok"
-: > "$BLOG"
-launchctl bootstrap "gui/$(id -u)" "$BPLIST"
-sleep 20
-echo "--- Automation log:"; cat "$LOG"
-echo "--- Files in Proton Drive:"; ls "$PROTON/SignuDoc-Contracts"
-echo "--- Backup automation log:"; cat "$BLOG"
-echo "--- Backups in Proton Drive:"; ls -l "$PROTON/SignuDoc-Backups"
-echo "DONE."
+/bin/bash "$APPDIR/pull-contracts.sh" || stop "Contracts test run failed - see output above."
+/bin/bash "$APPDIR/pull-backups.sh" now || stop "Backups test run failed - see output above."
+for job in "$LABEL" "$BLABEL"; do
+  launchctl bootout "gui/$(id -u)/$job" 2>/dev/null || true
+done
+rm -f "$APPDIR/backup-last-ok"
+: >"$LOG"
+: >"$BLOG"
+launchctl bootstrap "gui/$(id -u)" "$AGENTS/$LABEL.plist"
+launchctl bootstrap "gui/$(id -u)" "$AGENTS/$BLABEL.plist"
+sleep "${SIGNUDOC_PULL_WAIT:-20}"
+echo "--- Automation log:"
+cat "$LOG"
+echo "--- Backup automation log:"
+cat "$BLOG"
+echo "--- Contracts in Proton Drive:"
+ls "$PROTON/$PROTON_CONTRACTS"
+echo "--- Backups in Proton Drive:"
+ls -l "$PROTON/$PROTON_BACKUPS"
+echo "DONE. Next: bash setup-app.sh"
