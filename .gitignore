@@ -1,0 +1,13 @@
+config.sh
+*.age
+*.pdf
+*.tgz
+*.tar
+*.tar.gz
+*.sql
+*.sql.gz
+*.log
+*.key
+*.pem
+.env
+.DS_Store
