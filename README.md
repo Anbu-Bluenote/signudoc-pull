@@ -57,6 +57,14 @@ age -d -i your-age-key.txt -o db-DATE.sql.gz db-DATE.sql.gz.age
 ```
 Test a restore once on a test system. A backup that was never restored is not proven.
 
+## Verify a release
+Every release archive comes with signed SLSA build provenance (`*.intoto.jsonl`). Check it with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
+```bash
+slsa-verifier verify-artifact signudoc-pull-v0.1.0.tar.gz \
+  --provenance-path signudoc-pull-v0.1.0.intoto.jsonl \
+  --source-uri github.com/Anbu-Bluenote/signudoc-pull --source-tag v0.1.0
+```
+
 ## Uninstall
 ```bash
 bash uninstall.sh --dry-run
@@ -73,7 +81,7 @@ bash tests/run-tests.sh                                       # 63 automated tes
 shellcheck -S style ./*.sh lib/*.sh server/*.sh tests/*.sh    # static analysis
 shfmt -d ./*.sh lib/*.sh server/*.sh tests/*.sh               # formatting
 ```
-The tests never touch a real server or your Mac's background jobs. GitHub Actions runs all checks on Linux and macOS for every change, and [OpenSSF Scorecard](https://scorecard.dev) rates the repository's security practices every week. All actions are pinned to fixed commits; Dependabot keeps them up to date.
+The tests never touch a real server or your Mac's background jobs. GitHub Actions runs all checks on Linux and macOS for every change, CodeQL scans the workflows, and [OpenSSF Scorecard](https://scorecard.dev) rates the repository's security practices every week. All actions are pinned to fixed commits; Dependabot keeps them up to date.
 
 ## Security
 Please report security problems privately, not in a public issue – see [SECURITY.md](SECURITY.md). Problems in SignuDoc itself belong to the [SignuDoc project](https://github.com/NYLLON-SOFTWARE/signudoc).

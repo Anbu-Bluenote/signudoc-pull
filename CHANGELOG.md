@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- CodeQL static analysis for the GitHub Actions workflows.
+- Release archives with signed SLSA build provenance; README explains how to verify them.
+- `main` is protected: changes go through pull requests with passing checks.
+
 ## v0.1.0 – 2026-11-29
 
 First release.
