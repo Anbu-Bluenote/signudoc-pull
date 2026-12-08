@@ -33,7 +33,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Post-quantum key exchange, see ssh-pq.sh.
 PQ_OPT="$(ssh_pq_opt)" || exit 1
 # The server only allows this key to run one read-only tar command.
-ssh ${PQ_OPT:+"$PQ_OPT"} -i "$PULL_KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
+ssh ${PQ_OPT:+"$PQ_OPT"} -i "$PULL_KEY" -T -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
   -o ConnectTimeout=20 "$SERVER" >"$TMP/export.tgz"
 mkdir "$TMP/data"
 # tar refuses absolute paths and ".." entries by default.
