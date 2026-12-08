@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `server/backup-example.sh`: post-quantum backups. New `AGE_RECIPIENT_FILE` (for long `age1pq1...` keys) and `AGE`; warns about classic keys. `docs/SERVER.md` explains the switch and re-encrypting old backups.
 - Pull scripts no longer ask the server for a terminal (`ssh -T`), so the logs no longer show "Pseudo-terminal will not be allocated".
 - Post-quantum key exchange for every ssh connection (`mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com`). New setting `SSH_PQ`: `prefer` (default), `require` or `off`. The dry run shows what your ssh supports.
 - CodeQL static analysis for the GitHub Actions workflows.

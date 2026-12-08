@@ -327,6 +327,26 @@ if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
   out=$(AGE_RECIPIENT="$REC" DB_DUMP_CMD='false' BACKUP_DIR="$W/srv/backups" bash "$REPO/server/backup-example.sh" 2>&1)
   rc=$?
   check "failed dump is reported" '[ $rc -ne 0 ]'
+  out=$(DB_DUMP_CMD='echo x' BACKUP_DIR="$W/srv/backups" bash "$REPO/server/backup-example.sh" 2>&1)
+  rc=$?
+  check "missing recipient aborts" '[ $rc -ne 0 ] && echo "$out" | grep -q "AGE_RECIPIENT or AGE_RECIPIENT_FILE"'
+  age-keygen -pq=false -o "$W/classic.key" 2>/dev/null || age-keygen -o "$W/classic.key" 2>/dev/null
+  out=$(AGE_RECIPIENT="$(age-keygen -y "$W/classic.key")" DB_DUMP_CMD='echo x' BACKUP_DIR="$W/srv/backups" \
+    bash "$REPO/server/backup-example.sh" 2>&1)
+  check "classic key: warning" 'echo "$out" | grep -q "not a post-quantum key"'
+  if age-keygen -pq -o "$W/pq.key" 2>/dev/null; then
+    age-keygen -y "$W/pq.key" >"$W/pq.pub"
+    out=$(AGE_RECIPIENT_FILE="$W/pq.pub" DB_DUMP_CMD='echo "PQ DUMP"' BACKUP_DIR="$W/srv/backups" \
+      bash "$REPO/server/backup-example.sh" 2>&1)
+    rc=$?
+    db=$(echo "$out" | sed -n 's/^Backup ok: //p')
+    check "post-quantum backup exits 0" '[ $rc -eq 0 ]'
+    check "post-quantum key: no warning" '! echo "$out" | grep -q "WARNING"'
+    check "post-quantum backup decrypts" '[ "$(age -d -i "$W/pq.key" "$db" | gzip -dc)" = "PQ DUMP" ]'
+    check "file header is ML-KEM hybrid" 'grep -aq "mlkem768x25519" "$db"'
+  else
+    echo "  skip post-quantum backup (age older than 1.3)"
+  fi
 else
   echo "  skip (age not installed)"
 fi

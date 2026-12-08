@@ -91,7 +91,7 @@ Every ssh connection (setup, pulls, uninstall) asks for a hybrid post-quantum ke
 ssh -v -o KexAlgorithms=sntrup761x25519-sha512@openssh.com you@your-server true 2>&1 | grep "kex: algorithm"
 ```
 
-Limits: this protects the encryption of the connection. Login keys stay Ed25519, because OpenSSH has no post-quantum signatures yet; an attacker would need a quantum computer *during* the connection to abuse them. The backups themselves are encrypted with age – see [docs/SERVER.md](docs/SERVER.md).
+Limits: this protects the encryption of the connection. Login keys stay Ed25519, because OpenSSH has no post-quantum signatures yet; an attacker would need a quantum computer *during* the connection to abuse them. The backups themselves can be post-quantum too: age 1.3+ with an `age1pq1...` key (ML-KEM-768 + X25519) – see [docs/SERVER.md](docs/SERVER.md).
 
 ## Tests and quality checks
 ```bash
