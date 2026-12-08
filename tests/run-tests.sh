@@ -55,10 +55,17 @@ EOF
 #!/bin/bash
 # Fake ssh: admin key = full shell on the fake server,
 # other keys = only the forced command from authorized_keys.
+# "ssh -Q kex" lists $MOCK_KEX, like a real client lists its algorithms.
+if [ "${1:-}" = "-Q" ]; then
+  printf '%s\n' ${MOCK_KEX-curve25519-sha256 sntrup761x25519-sha512@openssh.com mlkem768x25519-sha256}
+  exit 0
+fi
 key=""
+kex="default"
 while [ $# -gt 0 ]; do
   case "$1" in
     -i) key=$2; shift 2 ;;
+    -oKexAlgorithms=*) kex=${1#-oKexAlgorithms=}; shift ;;
     -o|-p) shift 2 ;;
     -*) shift ;;
     *) break ;;
@@ -66,7 +73,7 @@ while [ $# -gt 0 ]; do
 done
 host=$1; shift
 cmd="$*"
-echo "ssh $(basename "$key") $host" >> "$MOCK_LOG"
+echo "ssh $(basename "$key") $host kex=$kex" >> "$MOCK_LOG"
 if [ "$key" = "$MOCK_ADMIN_KEY" ]; then
   HOME="$MOCK_SERVER_HOME" exec bash -c "$cmd"
 fi
@@ -109,7 +116,7 @@ REMOTE_EXPORT="$W/srv/export"
 REMOTE_BACKUPS="$W/srv/backups"
 EOF
   export SIGNUDOC_PULL_CONFIG="$W/config.sh" SIGNUDOC_PULL_WAIT=0
-  unset MOCK_EVIL_TGZ
+  unset MOCK_EVIL_TGZ MOCK_KEX
 }
 APPDIR_OF() { echo "$HOME/.local/share/signudoc"; }
 key_lines() { grep -c 'signudoc-' "$MOCK_SERVER_HOME/.ssh/authorized_keys"; }
@@ -128,6 +135,7 @@ check "dry run shows restricted key line" 'echo "$out" | grep -q "restrict,comma
 check "dry run creates no keys" '[ ! -f "$HOME/.ssh/signudoc_pull" ]'
 check "dry run installs nothing" '[ ! -d "$(APPDIR_OF)" ]'
 check "dry run contacts no server" '! grep -q "^ssh" "$MOCK_LOG"'
+check "dry run shows post-quantum key exchange" 'echo "$out" | grep -q "Key exchange:    post-quantum hybrid (mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com), SSH_PQ=prefer"'
 
 echo "== setup-pull.sh (full run)"
 out=$(bash "$REPO/setup-pull.sh" 2>&1)
@@ -147,6 +155,12 @@ check "non-.age files skipped" '[ ! -e "$HOME/SignuDoc-Backups/README.txt" ]'
 check "settings file is private" '[ "$(ls -l "$(APPDIR_OF)/settings.sh" | cut -c1-10)" = "-rw-------" ]'
 check "two launch agents written" '[ -f "$HOME/Library/LaunchAgents/com.example.signudoc-pull.plist" ] && [ -f "$HOME/Library/LaunchAgents/com.example.signudoc-backup.plist" ]'
 check "jobs started" '[ "$(grep -c "launchctl bootstrap" "$MOCK_LOG")" -eq 2 ]'
+PQ_PREFER="kex=^mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com"
+check "admin connection prefers post-quantum" 'grep -q "^ssh admin .* $PQ_PREFER$" "$MOCK_LOG"'
+check "contracts pull prefers post-quantum" 'grep -q "^ssh signudoc_pull .* $PQ_PREFER$" "$MOCK_LOG"'
+check "backups pull prefers post-quantum" 'grep -q "^ssh signudoc_backup .* $PQ_PREFER$" "$MOCK_LOG"'
+check "no connection without the option" '! grep "^ssh" "$MOCK_LOG" | grep -q "kex=default"'
+check "SSH_PQ saved in settings" 'grep -q "^SSH_PQ=prefer$" "$(APPDIR_OF)/settings.sh"'
 
 echo "== restrictions"
 check "pull key cannot read backups" '[ -z "$(ssh -i "$HOME/.ssh/signudoc_pull" demo@server.example.com "cat $W/srv/backups/db-20261128-031501.sql.gz.age" | tar -tzf - 2>/dev/null | grep db-)" ]'
@@ -197,6 +211,31 @@ out=$(bash "$B" now 2>&1)
 check "warns about old database backup" 'echo "$out" | grep -q "No database backup from the last 2 days"'
 check "shows a macOS notification" 'grep -q "^osascript" "$MOCK_LOG"'
 
+echo "== post-quantum key exchange"
+: >"$MOCK_LOG"
+MOCK_KEX="curve25519-sha256 sntrup761x25519-sha512@openssh.com" bash "$P" >/dev/null 2>&1
+rc=$?
+check "older ssh: only the algorithms it knows" '[ $rc -eq 0 ] && grep -q "kex=^sntrup761x25519-sha512@openssh.com$" "$MOCK_LOG"'
+: >"$MOCK_LOG"
+MOCK_KEX="curve25519-sha256 ecdh-sha2-nistp256" bash "$P" >/dev/null 2>&1
+rc=$?
+check "no post-quantum in ssh: falls back (prefer)" '[ $rc -eq 0 ] && grep -q "kex=default$" "$MOCK_LOG"'
+echo "SSH_PQ=require" >>"$(APPDIR_OF)/settings.sh"
+: >"$MOCK_LOG"
+bash "$P" >/dev/null 2>&1
+rc=$?
+check "require: only post-quantum, no classical fallback" '[ $rc -eq 0 ] && grep -q "kex=mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com$" "$MOCK_LOG"'
+: >"$MOCK_LOG"
+out=$(MOCK_KEX="curve25519-sha256" bash "$P" 2>&1)
+rc=$?
+check "require without post-quantum ssh refuses" '[ $rc -ne 0 ] && echo "$out" | grep -q "SSH_PQ=require"'
+check "require without post-quantum contacts no server" '! grep -q "^ssh" "$MOCK_LOG"'
+echo "SSH_PQ=off" >>"$(APPDIR_OF)/settings.sh"
+: >"$MOCK_LOG"
+bash "$P" >/dev/null 2>&1
+check "off: ssh defaults" 'grep -q "kex=default$" "$MOCK_LOG"'
+echo "SSH_PQ=prefer" >>"$(APPDIR_OF)/settings.sh"
+
 echo "== path traversal from a malicious server"
 EVIL="$W/evil.tgz"
 python3 - "$EVIL" "$W/escaped.txt" <<'PY'
@@ -232,7 +271,7 @@ rc=$?
 [ $rc -eq 0 ] || echo "$out"
 check "uninstall exits 0" '[ $rc -eq 0 ]'
 check "app and jobs removed" '[ ! -d "$HOME/Applications/SignuDoc Sync.app" ] && [ ! -f "$HOME/Library/LaunchAgents/com.example.signudoc-app.plist" ]'
-check "scripts removed" '[ ! -f "$(APPDIR_OF)/pull-contracts.sh" ] && [ ! -f "$(APPDIR_OF)/settings.sh" ]'
+check "scripts removed" '[ ! -f "$(APPDIR_OF)/pull-contracts.sh" ] && [ ! -f "$(APPDIR_OF)/ssh-pq.sh" ] && [ ! -f "$(APPDIR_OF)/settings.sh" ]'
 check "server key lines removed" '[ "$(key_lines)" -eq 0 ]'
 check "unrelated server key still there" 'grep -q "admin@laptop" "$MOCK_SERVER_HOME/.ssh/authorized_keys"'
 check "local pull keys removed" '[ ! -f "$HOME/.ssh/signudoc_pull" ]'
@@ -255,6 +294,16 @@ out=$(bash "$REPO/setup-pull.sh" 2>&1)
 rc=$?
 check "missing server folder aborts" '[ $rc -ne 0 ] && echo "$out" | grep -q "Missing on server"'
 check "nothing registered after abort" '[ "$(key_lines)" -eq 0 ]'
+new_world
+echo 'SSH_PQ="maybe"' >>"$W/config.sh"
+out=$(bash "$REPO/setup-pull.sh" --dry-run 2>&1)
+rc=$?
+check "invalid SSH_PQ aborts" '[ $rc -ne 0 ] && echo "$out" | grep -q "SSH_PQ must be"'
+new_world
+echo 'SSH_PQ="require"' >>"$W/config.sh"
+out=$(MOCK_KEX="curve25519-sha256" bash "$REPO/setup-pull.sh" 2>&1)
+rc=$?
+check "setup with require and no post-quantum ssh aborts" '[ $rc -ne 0 ] && [ "$(key_lines)" -eq 0 ] && [ ! -f "$HOME/.ssh/signudoc_pull" ]'
 
 echo "== server/backup-example.sh"
 if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then

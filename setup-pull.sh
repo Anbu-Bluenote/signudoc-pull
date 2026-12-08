@@ -39,6 +39,7 @@ LOCAL_BACKUPS="${LOCAL_BACKUPS:-$HOME/SignuDoc-Backups}"
 PROTON_CONTRACTS="${PROTON_CONTRACTS:-SignuDoc-Contracts}"
 PROTON_BACKUPS="${PROTON_BACKUPS:-SignuDoc-Backups}"
 LABEL_PREFIX="${LABEL_PREFIX:-com.example}"
+SSH_PQ="${SSH_PQ:-prefer}"
 
 # These values end up in server-side key restrictions: allow only safe characters.
 case "$SERVER" in *[!A-Za-z0-9_.@:-]*) stop "SERVER contains invalid characters." ;; esac
@@ -48,6 +49,7 @@ esac
 case "$ALLOW_FROM" in *[!A-Za-z0-9_.:/,*?-]*) stop "ALLOW_FROM contains invalid characters." ;; esac
 case "$LABEL_PREFIX" in *[!A-Za-z0-9.-]*) stop "LABEL_PREFIX contains invalid characters." ;; esac
 case "$PROTON_CONTRACTS$PROTON_BACKUPS" in */* | "") stop "PROTON_CONTRACTS and PROTON_BACKUPS must be plain folder names." ;; esac
+case "$SSH_PQ" in prefer | require | off) ;; *) stop "SSH_PQ must be prefer, require or off." ;; esac
 
 APPDIR="$HOME/.local/share/signudoc"
 PULL_KEY="$HOME/.ssh/signudoc_pull"
@@ -105,6 +107,7 @@ write_settings() {
     printf 'PROTON_CONTRACTS=%q\n' "$PROTON_CONTRACTS"
     printf 'PROTON_BACKUPS=%q\n' "$PROTON_BACKUPS"
     printf 'LABEL_PREFIX=%q\n' "$LABEL_PREFIX"
+    printf 'SSH_PQ=%q\n' "$SSH_PQ"
   } >"$APPDIR/settings.sh"
   chmod 600 "$APPDIR/settings.sh"
 }
@@ -128,14 +131,25 @@ EOF
 [ "$(uname)" = "Darwin" ] || stop "Please run this on the Mac, not on the server."
 [ -f "$ADMIN_KEY" ] || stop "SSH key $ADMIN_KEY not found."
 [ -d "$PROTON" ] || stop "Proton Drive folder not found: $PROTON"
-if [ ! -f "$SCRIPT_DIR/lib/pull-contracts.sh" ] || [ ! -f "$SCRIPT_DIR/lib/pull-backups.sh" ]; then
+if [ ! -f "$SCRIPT_DIR/lib/pull-contracts.sh" ] || [ ! -f "$SCRIPT_DIR/lib/pull-backups.sh" ] ||
+  [ ! -f "$SCRIPT_DIR/lib/ssh-pq.sh" ]; then
   stop "lib/ folder is missing. Run this script from the repository folder."
+fi
+# shellcheck source=lib/ssh-pq.sh
+. "$SCRIPT_DIR/lib/ssh-pq.sh"
+PQ_AVAILABLE="$(ssh_pq_available)"
+PQ_OPT="$(ssh_pq_opt)" || stop "No post-quantum key exchange in this ssh (SSH_PQ=require)."
+if [ -n "$PQ_AVAILABLE" ] && [ "$SSH_PQ" != off ]; then
+  PQ_INFO="post-quantum hybrid ($PQ_AVAILABLE), SSH_PQ=$SSH_PQ"
+else
+  PQ_INFO="classical only, SSH_PQ=$SSH_PQ"
 fi
 
 if [ "$DRY_RUN" = 1 ]; then
   echo "DRY RUN - nothing will be changed."
   echo "Config:          $CONFIG"
   echo "Server:          $SERVER"
+  echo "Key exchange:    $PQ_INFO"
   echo "Server folders:  $REMOTE_EXPORT (contracts), $REMOTE_BACKUPS (backups)"
   echo "Pull keys:       $PULL_KEY, $BACKUP_KEY (created if missing, no passphrase)"
   echo "Server lines to add to ~/.ssh/authorized_keys:"
@@ -159,7 +173,7 @@ echo "2/4 Register them on the server - enter the admin key passphrase if asked"
 LINE1="$(key_line "$CMD_EXPORT" "$PULL_KEY")"
 LINE2="$(key_line "$CMD_BACKUPS" "$BACKUP_KEY")"
 ARGS="$(printf '%q ' "$REMOTE_EXPORT" "$REMOTE_BACKUPS" "$LINE1" "$LINE2")"
-remote_register_script | ssh -i "$ADMIN_KEY" "$SERVER" "bash -s -- $ARGS" ||
+remote_register_script | ssh ${PQ_OPT:+"$PQ_OPT"} -i "$ADMIN_KEY" "$SERVER" "bash -s -- $ARGS" ||
   stop "Could not register the keys on the server."
 
 echo "3/4 Install pull scripts and background jobs"
@@ -167,6 +181,7 @@ mkdir -p "$APPDIR" "$AGENTS" "$HOME/Library/Logs"
 chmod 700 "$APPDIR"
 install -m 700 "$SCRIPT_DIR/lib/pull-contracts.sh" "$APPDIR/pull-contracts.sh"
 install -m 700 "$SCRIPT_DIR/lib/pull-backups.sh" "$APPDIR/pull-backups.sh"
+install -m 600 "$SCRIPT_DIR/lib/ssh-pq.sh" "$APPDIR/ssh-pq.sh"
 write_settings
 write_plist "$LABEL" "$APPDIR/pull-contracts.sh" 300 "$LOG"
 write_plist "$BLABEL" "$APPDIR/pull-backups.sh" 3600 "$BLOG"
