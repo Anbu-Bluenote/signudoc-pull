@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 – 2026-12-08
+
+Post-quantum release: every ssh connection and the backups can now resist recorded-now, decrypted-later attacks.
 
 - `server/backup-example.sh`: post-quantum backups. New `AGE_RECIPIENT_FILE` (for long `age1pq1...` keys) and `AGE`; warns about classic keys. `docs/SERVER.md` explains the switch and re-encrypting old backups.
 - Pull scripts no longer ask the server for a terminal (`ssh -T`), so the logs no longer show "Pseudo-terminal will not be allocated".
