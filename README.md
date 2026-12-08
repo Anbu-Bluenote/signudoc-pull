@@ -23,7 +23,7 @@ macOS scripts that pull signed contracts and encrypted backups from a self-hoste
 - **Clean uninstall:** `uninstall.sh` removes jobs, app and scripts – your data stays.
 
 ## Status
-Version 0.1.0. An earlier version runs daily in the author's small business. Automated tests run on Linux and macOS with a fake server and fake macOS tools; see [`tests/run-tests.sh`](tests/run-tests.sh). Feedback and issues are welcome.
+Version 0.2.0. It runs daily in the author's small business, with post-quantum ssh and post-quantum backups. Automated tests run on Linux and macOS with a fake server and fake macOS tools; see [`tests/run-tests.sh`](tests/run-tests.sh). Feedback and issues are welcome.
 
 ## Requirements
 - macOS with Proton Drive
@@ -61,9 +61,9 @@ Test a restore once on a test system. A backup that was never restored is not pr
 ## Verify a release
 Every release archive comes with signed SLSA build provenance (`*.intoto.jsonl`). Check it with [slsa-verifier](https://github.com/slsa-framework/slsa-verifier):
 ```bash
-slsa-verifier verify-artifact signudoc-pull-v0.1.0.tar.gz \
-  --provenance-path signudoc-pull-v0.1.0.intoto.jsonl \
-  --source-uri github.com/Anbu-Bluenote/signudoc-pull --source-tag v0.1.0
+slsa-verifier verify-artifact signudoc-pull-v0.2.0.tar.gz \
+  --provenance-path signudoc-pull-v0.2.0.intoto.jsonl \
+  --source-uri github.com/Anbu-Bluenote/signudoc-pull --source-tag v0.2.0
 ```
 
 ## Uninstall
