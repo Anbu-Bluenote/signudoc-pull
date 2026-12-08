@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pull scripts no longer ask the server for a terminal (`ssh -T`), so the logs no longer show "Pseudo-terminal will not be allocated".
 - Post-quantum key exchange for every ssh connection (`mlkem768x25519-sha256`, `sntrup761x25519-sha512@openssh.com`). New setting `SSH_PQ`: `prefer` (default), `require` or `off`. The dry run shows what your ssh supports.
 - CodeQL static analysis for the GitHub Actions workflows.
 - Release archives with signed SLSA build provenance; README explains how to verify them.
