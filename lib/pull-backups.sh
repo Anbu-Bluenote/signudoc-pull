@@ -13,7 +13,7 @@ umask 077
 APPDIR="${SIGNUDOC_APPDIR:-$HOME/.local/share/signudoc}"
 # shellcheck source=/dev/null
 . "$APPDIR/settings.sh"
-# shellcheck source=ssh-pq.sh
+# shellcheck source=lib/ssh-pq.sh
 . "$APPDIR/ssh-pq.sh"
 
 log() { echo "$(date '+%F %T') $*"; }
