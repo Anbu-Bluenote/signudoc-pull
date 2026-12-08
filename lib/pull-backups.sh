@@ -13,6 +13,8 @@ umask 077
 APPDIR="${SIGNUDOC_APPDIR:-$HOME/.local/share/signudoc}"
 # shellcheck source=/dev/null
 . "$APPDIR/settings.sh"
+# shellcheck source=lib/ssh-pq.sh
+. "$APPDIR/ssh-pq.sh"
 
 log() { echo "$(date '+%F %T') $*"; }
 warn() {
@@ -49,8 +51,10 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# Post-quantum key exchange, see ssh-pq.sh.
+PQ_OPT="$(ssh_pq_opt)" || exit 1
 # The server only allows this key to run one read-only tar command.
-ssh -i "$BACKUP_KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
+ssh ${PQ_OPT:+"$PQ_OPT"} -i "$BACKUP_KEY" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
   -o ConnectTimeout=20 "$SERVER" >"$TMP/backups.tar"
 mkdir "$TMP/data"
 # tar refuses absolute paths and ".." entries by default.

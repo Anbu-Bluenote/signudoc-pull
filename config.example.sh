@@ -18,3 +18,5 @@ PROTON="$HOME/Library/CloudStorage/YOUR-PROTON-DRIVE-FOLDER"
 # PROTON_CONTRACTS="SignuDoc-Contracts"    # folder name inside Proton Drive
 # PROTON_BACKUPS="SignuDoc-Backups"
 # LABEL_PREFIX="com.example"               # use your own reverse domain
+# SSH_PQ="prefer"                          # post-quantum key exchange: prefer, require or off
+#                                          # (require: refuse connections without it)

@@ -52,6 +52,9 @@ if [ "$REMOVE_KEYS" = 1 ]; then
   # shellcheck source=/dev/null
   . "$CONFIG"
   : "${SERVER:?}" "${ADMIN_KEY:?}"
+  # shellcheck source=lib/ssh-pq.sh
+  . "$SCRIPT_DIR/lib/ssh-pq.sh"
+  PQ_OPT="$(ssh_pq_opt)" || stop "No post-quantum key exchange in this ssh (SSH_PQ=require)."
   BLOBS=""
   for k in "$PULL_KEY" "$BACKUP_KEY"; do
     [ ! -f "$k.pub" ] || BLOBS="$BLOBS $(awk '{print $2}' "$k.pub")"
@@ -63,7 +66,7 @@ if [ "$REMOVE_KEYS" = 1 ]; then
   else
     echo "Removing pull keys from the server - enter the admin key passphrase if asked"
     # shellcheck disable=SC2016,SC2086
-    ssh -i "$ADMIN_KEY" "$SERVER" "bash -s -- $BLOBS" <<'REMOTE'
+    ssh ${PQ_OPT:+"$PQ_OPT"} -i "$ADMIN_KEY" "$SERVER" "bash -s -- $BLOBS" <<'REMOTE'
 set -eu
 f="$HOME/.ssh/authorized_keys"
 [ -f "$f" ] || exit 0
@@ -86,7 +89,7 @@ for job in "$LABEL_PREFIX.signudoc-app" "$LABEL_PREFIX.signudoc-pull" "$LABEL_PR
   [ ! -f "$AGENTS/$job.plist" ] || run rm -f "$AGENTS/$job.plist"
 done
 [ ! -d "$APP" ] || run rm -rf "$APP"
-for f in pull-contracts.sh pull-backups.sh settings.sh backup-last-ok; do
+for f in pull-contracts.sh pull-backups.sh ssh-pq.sh settings.sh backup-last-ok; do
   [ ! -f "$APPDIR/$f" ] || run rm -f "$APPDIR/$f"
 done
 [ ! -d "$APPDIR/old" ] || run rm -rf "$APPDIR/old"

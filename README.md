@@ -16,6 +16,7 @@ macOS scripts that pull signed contracts and encrypted backups from a self-hoste
 ## Features
 - **Read-only access:** two dedicated SSH keys. On the server, each one can run exactly one `tar` command – nothing else.
 - **Optional IP lock:** with `ALLOW_FROM`, the keys only work from your own addresses.
+- **Post-quantum key exchange:** every connection prefers a hybrid key exchange (ML-KEM or NTRU Prime, combined with X25519), so recorded traffic stays safe even against future quantum computers. See [Post-quantum](#post-quantum).
 - **Never deletes:** contracts are only added or updated; backups are never overwritten.
 - **Backup check:** a macOS notification if the newest database backup is older than 2 days.
 - **Dry run:** `--dry-run` shows every step before anything changes.
@@ -73,7 +74,24 @@ bash uninstall.sh --remove-server-keys   # also removes the pull keys on the ser
 ```
 
 ## Configuration
-All settings live in `config.sh`. Optional values: `REMOTE_EXPORT`, `REMOTE_BACKUPS`, `ALLOW_FROM`, `LOCAL_CONTRACTS`, `LOCAL_BACKUPS`, `PROTON_CONTRACTS`, `PROTON_BACKUPS`, `LABEL_PREFIX`. See [`config.example.sh`](config.example.sh).
+All settings live in `config.sh`. Optional values: `REMOTE_EXPORT`, `REMOTE_BACKUPS`, `ALLOW_FROM`, `SSH_PQ`, `LOCAL_CONTRACTS`, `LOCAL_BACKUPS`, `PROTON_CONTRACTS`, `PROTON_BACKUPS`, `LABEL_PREFIX`. See [`config.example.sh`](config.example.sh).
+
+## Post-quantum
+Every ssh connection (setup, pulls, uninstall) asks for a hybrid post-quantum key exchange: `mlkem768x25519-sha256` (OpenSSH 9.9 or newer) or `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 or newer). Only algorithms your ssh knows are used. `SSH_PQ` in `config.sh` controls this:
+
+| `SSH_PQ` | Behaviour |
+|---|---|
+| `prefer` (default) | Post-quantum first, classical fallback for old servers. |
+| `require` | Refuse to connect without post-quantum key exchange. Recommended when your server runs OpenSSH 8.5 or newer. |
+| `off` | Keep the ssh defaults. |
+
+`bash setup-pull.sh --dry-run` shows what your ssh supports. To check what your server agrees to:
+
+```bash
+ssh -v -o KexAlgorithms=sntrup761x25519-sha512@openssh.com you@your-server true 2>&1 | grep "kex: algorithm"
+```
+
+Limits: this protects the encryption of the connection. Login keys stay Ed25519, because OpenSSH has no post-quantum signatures yet; an attacker would need a quantum computer *during* the connection to abuse them. The backups themselves are encrypted with age – see [docs/SERVER.md](docs/SERVER.md).
 
 ## Tests and quality checks
 ```bash
@@ -100,6 +118,7 @@ macOS-Skripte, die signierte Verträge und verschlüsselte Backups von einem sel
 
 **Funktionen**
 - Zwei eigene Schlüssel, auf dem Server auf je einen Lese-Befehl beschränkt. Optional nur von deiner IP-Adresse aus (`ALLOW_FROM`).
+- Post-Quanten-Schlüsselaustausch für jede Verbindung (`SSH_PQ`, Standard `prefer`, streng mit `require`).
 - Löscht nie etwas. Backups werden nie überschrieben.
 - Mitteilung, wenn das neueste Datenbank-Backup älter als 2 Tage ist.
 - `--dry-run` zeigt vorher alles an. `uninstall.sh` entfernt alles außer deinen Daten.
